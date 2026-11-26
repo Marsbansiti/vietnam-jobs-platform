@@ -1,0 +1,55 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: vn_jobs_postgres
+    environment:
+      POSTGRES_USER: vnjobs
+      POSTGRES_PASSWORD: vnjobs_password
+      POSTGRES_DB: vietnam_jobs
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./sql/schema_postgres.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vnjobs -d vietnam_jobs"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  airflow:
+    image: apache/airflow:2.9.3-python3.11
+    container_name: vn_jobs_airflow
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://vnjobs:vnjobs_password@postgres:5432/vietnam_jobs
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      DATABASE_URL: postgresql+psycopg://vnjobs:vnjobs_password@postgres:5432/vietnam_jobs
+      PYTHONPATH: /app/src
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - .:/app
+    ports:
+      - "8080:8080"
+    command: standalone
+
+  collector:
+    build: .
+    container_name: vn_jobs_collector
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://vnjobs:vnjobs_password@postgres:5432/vietnam_jobs
+      ALLOW_SQLITE_FALLBACK: "false"
+    volumes:
+      - ./data:/app/data
+      - ./exports:/app/exports
+      - ./logs:/app/logs
+    command: ["python", "run.py", "run-all", "--max-pages", "5"]
+
+volumes:
+  pg_data:
